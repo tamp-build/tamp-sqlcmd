@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28 - the SQL password is no longer on the command line
+
+### Fixed
+
+- **The password of `SetPassword` was on sqlcmd's command line** ([#18](https://github.com/tamp-build/tamp-sqlcmd/issues/18)). `RunScript` and `RunInline` emitted `-U <user> -P <password>`. Tamp's own output was redacted, but while sqlcmd ran, every process on the machine could read the password in the process list, and command-line auditing (Windows event 4688, Sysmon, EDR) could record it. The password now goes to sqlcmd in the `SQLCMDPASSWORD` environment variable, and the command line has `-U <user>` only.
+
+  **Who was affected:** every build that uses `SetUserName` and `SetPassword`. Windows integrated and Azure AD authentication were not.
+
+  **After upgrading:** nothing to change in the build script. If the build ran on a shared machine, or on one that records command lines, change the password. A test of your own that looks for `-P` in `plan.Arguments` has to look for `SQLCMDPASSWORD` in `plan.Environment` instead.
+
+  `SetPassword` still wins over a `SQLCMDPASSWORD` that the caller or the machine sets. An empty password is still sent as `-P ""`, because sqlcmd takes an empty variable for "not set" and asks for a password.
+
+- With the ODBC `sqlcmd` on Windows, a password with a double quote in it, or with a `-` or `/` at the start, could not log in: that tool misreads both after `-P`. They work now.
+
 ## [0.2.0] - 2026-11-20 - .NET 11 in, .NET 8 and .NET 9 out
 
 ### Changed

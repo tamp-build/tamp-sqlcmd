@@ -73,7 +73,7 @@ public sealed class SqlCmdTests
     // ---- Authentication modes ----
 
     [Fact]
-    public void Username_Password_Auth_Emits_U_P_Flags()
+    public void Username_Password_Auth_Emits_U_And_Passes_The_Password_In_SQLCMDPASSWORD()
     {
         var pw = FakePw();
         var plan = SqlCmd.RunScript(FakeTool(), s => s
@@ -83,9 +83,92 @@ public sealed class SqlCmdTests
             .AddInputFile("a.sql"));
 
         var uIdx = IndexOf(plan.Arguments, "-U");
-        var pIdx = IndexOf(plan.Arguments, "-P");
         Assert.Equal("deploy", plan.Arguments[uIdx + 1]);
-        Assert.Equal("p@ssw0rd!", plan.Arguments[pIdx + 1]);
+        Assert.DoesNotContain("-P", plan.Arguments);
+        Assert.Equal("p@ssw0rd!", plan.Environment["SQLCMDPASSWORD"]);
+    }
+
+    // ---- #18: the password is never on the command line ----
+
+    [Theory]
+    [InlineData("p@ssw0rd!")]
+    [InlineData("Sp ace\"Quo'te%PATH%x1")]
+    [InlineData("-Dash$(NOPE)1")]
+    public void Password_Is_In_No_Argument_Of_Any_Verb(string value)
+    {
+        var pw = new Secret("DB_PW", value);
+        var script = new RunScriptSettings();
+        script.AddInputFile("a.sql").SetVariable("Env", "prod").SetOutputFile("out.txt");
+        var inline = new RunInlineSettings();
+        inline.SetQuery("SELECT 1");
+
+        foreach (var s in new SqlCmdSettingsBase[] { script, inline })
+        {
+            s.SetServer("srv").SetDatabase("db").SetUserName("deploy").SetPassword(pw)
+                .SetTrustServerCertificate().SetEncryption(SqlCmdEncryption.Mandatory)
+                .SetDisableVariableSubstitution().SetQueryTimeoutSeconds(5).SetErrorsToStderr(1);
+        }
+
+        foreach (var plan in new[] { SqlCmd.RunScript(FakeTool(), script), SqlCmd.RunInline(FakeTool(), inline) })
+        {
+            Assert.All(plan.Arguments, a => Assert.DoesNotContain(value, a));
+            Assert.DoesNotContain("-P", plan.Arguments);
+            Assert.Equal(value, plan.Environment["SQLCMDPASSWORD"]);
+            Assert.Contains(plan.Secrets, x => ReferenceEquals(x, pw));
+        }
+    }
+
+    [Theory]
+    [InlineData("SQLCMDPASSWORD")]
+    [InlineData("SqlCmdPassword")]
+    public void Password_Wins_Over_A_Callers_SQLCMDPASSWORD(string callersName)
+    {
+        var settings = new RunInlineSettings { UserName = "deploy", Password = FakePw(), Server = "srv", Query = "SELECT 1" };
+        settings.SetEnvironmentVariable(callersName, "other").SetEnvironmentVariable("KEEP", "me");
+
+        var plan = SqlCmd.RunInline(FakeTool(), settings);
+
+        Assert.Equal(["KEEP", "SQLCMDPASSWORD"], plan.Environment.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("p@ssw0rd!", plan.Environment["SQLCMDPASSWORD"]);
+        Assert.Equal("other", settings.EnvironmentVariables[callersName]); // the caller's settings stay as they were
+    }
+
+    [Fact]
+    public void Empty_Password_Is_Sent_As_An_Empty_P()
+    {
+        // sqlcmd takes SQLCMDPASSWORD="" for "not set" and prompts.
+        var plan = SqlCmd.RunInline(FakeTool(), s => s
+            .SetServer("srv").SetUserName("deploy").SetPassword(new Secret("DB_PW", "")).SetQuery("SELECT 1"));
+
+        Assert.Equal("", plan.Arguments[IndexOf(plan.Arguments, "-P") + 1]);
+        Assert.DoesNotContain("SQLCMDPASSWORD", plan.Environment.Keys);
+    }
+
+    [Fact]
+    public void Without_Password_SQLCMDPASSWORD_Is_Left_To_The_Caller()
+    {
+        var none = SqlCmd.RunInline(FakeTool(), s => s.SetServer("srv").SetTrustedConnection().SetQuery("SELECT 1"));
+        Assert.Empty(none.Environment);
+
+        var own = SqlCmd.RunInline(FakeTool(), s => s
+            .SetServer("srv").SetEnvironmentVariable("SQLCMDPASSWORD", "own").SetQuery("SELECT 1"));
+        Assert.Equal("own", own.Environment["SQLCMDPASSWORD"]);
+    }
+
+    [Fact]
+    public void Printed_Plan_Does_Not_Show_The_Password()
+    {
+        var plan = SqlCmd.RunInline(FakeTool(), s => s
+            .SetServer("srv").SetUserName("deploy").SetPassword(FakePw()).SetQuery("SELECT 1"));
+        // The way the executor prints a dry run.
+        var table = new RedactionTable();
+        table.RegisterAll(plan);
+        var printed = new StringWriter();
+        using (var redacted = new RedactingTextWriter(printed, table))
+            ProcessRunner.Print(plan, "Migrate", null, redacted);
+
+        Assert.Contains("SQLCMDPASSWORD=", printed.ToString());
+        Assert.DoesNotContain("p@ssw0rd!", printed.ToString());
     }
 
     [Fact]
@@ -436,6 +519,7 @@ public sealed class SqlCmdTests
         var objInit = SqlCmd.RunScript(FakeTool(), settings);
 
         Assert.Equal(fluent.Arguments, objInit.Arguments);
+        Assert.Equal(fluent.Environment, objInit.Environment);
     }
 
     // ---- Realistic CI invocation ----
@@ -464,7 +548,8 @@ public sealed class SqlCmdTests
 
         // Auth
         Assert.Contains("-U", plan.Arguments);
-        Assert.Contains("-P", plan.Arguments);
+        Assert.DoesNotContain("-P", plan.Arguments);
+        Assert.Equal("p@ssw0rd!", plan.Environment["SQLCMDPASSWORD"]);
         Assert.Contains("-C", plan.Arguments);
         Assert.Contains("-N", plan.Arguments);
 

@@ -4,7 +4,7 @@
 
 | Package | Status |
 |---|---|
-| `Tamp.SqlCmd` | 0.1.0 (initial) |
+| `Tamp.SqlCmd` | 0.2.1 |
 
 ## Install
 
@@ -56,11 +56,15 @@ class Build : TampBuild
 
 Exactly one of these per invocation; the wrapper enforces it:
 
-- **SQL auth** — `.SetUserName(u).SetPassword(secret)` → `-U u -P <secret>`
+- **SQL auth** — `.SetUserName(u).SetPassword(secret)` → `-U u`, with the password in the `SQLCMDPASSWORD` environment variable of the sqlcmd process
 - **Windows integrated** — `.SetTrustedConnection()` → `-E`
 - **Azure AD** — `.SetAuthenticationMethod("ActiveDirectoryDefault")` → `--authentication-method ActiveDirectoryDefault`
 
 Setting more than one throws `InvalidOperationException`. Setting `UserName` without `Password` (or vice versa) throws.
+
+The password is not passed as `-P`, because every process on the machine can read a command line. [Microsoft's documentation](https://learn.microsoft.com/en-us/sql/tools/sqlcmd/sqlcmd-utility) says the same: "Using `-P` is insecure. Avoid giving the password on the command line. Alternatively, use the `SQLCMDPASSWORD` environment variable". Both the Go and the ODBC `sqlcmd` read it. `SetPassword` wins over a `SQLCMDPASSWORD` that you set with `SetEnvironmentVariable` or that the build inherited. An empty password is the one exception: sqlcmd takes an empty variable for "not set", so it is still sent as `-P ""`.
+
+`SetVariable` and `SetQuery` take plain strings and put them on the command line. Do not pass a secret through them.
 
 ## TLS knobs
 
