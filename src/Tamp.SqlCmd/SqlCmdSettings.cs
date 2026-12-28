@@ -22,6 +22,8 @@ public enum SqlCmdEncryption
 /// </summary>
 public abstract class SqlCmdSettingsBase
 {
+    private const string PasswordVariable = "SQLCMDPASSWORD";
+
     /// <summary>Working directory for the spawned <c>sqlcmd</c> process.</summary>
     public string? WorkingDirectory { get; set; }
 
@@ -37,7 +39,11 @@ public abstract class SqlCmdSettingsBase
     /// <summary>Username for SQL auth (<c>-U</c>).</summary>
     public string? UserName { get; set; }
 
-    /// <summary>Password for SQL auth (<c>-P</c>). Tracked as <see cref="Secret"/>.</summary>
+    /// <summary>
+    /// Password for SQL auth. Handed to sqlcmd in the <c>SQLCMDPASSWORD</c> environment variable, not as <c>-P</c>, so
+    /// that it is not on the process's command line. It wins over a <c>SQLCMDPASSWORD</c> set through
+    /// <see cref="EnvironmentVariables"/> or inherited from the build's own environment.
+    /// </summary>
     public Secret? Password { get; set; }
 
     /// <summary>Use Windows integrated auth (<c>-E</c>). Mutually exclusive with username/password.</summary>
@@ -102,6 +108,7 @@ public abstract class SqlCmdSettingsBase
         Validate();
 
         var args = new List<string>();
+        var environment = new Dictionary<string, string>(EnvironmentVariables);
 
         // Connection.
         if (!string.IsNullOrEmpty(Server)) { args.Add("-S"); args.Add(Server!); }
@@ -114,7 +121,7 @@ public abstract class SqlCmdSettingsBase
         else if (!string.IsNullOrEmpty(UserName))
         {
             args.Add("-U"); args.Add(UserName!);
-            args.Add("-P"); args.Add(Password!.Reveal());
+            AddPassword(Password!.Reveal(), args, environment);
         }
 
         if (!string.IsNullOrEmpty(AuthenticationMethod))
@@ -155,10 +162,26 @@ public abstract class SqlCmdSettingsBase
         {
             Executable = tool.Executable.Value,
             Arguments = args,
-            Environment = new Dictionary<string, string>(EnvironmentVariables),
+            Environment = environment,
             WorkingDirectory = WorkingDirectory ?? tool.WorkingDirectory,
             Secrets = CollectSecrets().ToList(),
         };
+    }
+
+    private static void AddPassword(string password, List<string> args, Dictionary<string, string> environment)
+    {
+        // sqlcmd takes an empty SQLCMDPASSWORD for "not set" and prompts. -P "" is the only way to say "blank password".
+        if (password.Length == 0)
+        {
+            args.Add("-P"); args.Add(password);
+            return;
+        }
+
+        // Password wins over a value of the caller's, as -P did. Windows ignores the case of the name, so a differently
+        // cased one would be the same variable there.
+        foreach (var name in environment.Keys.Where(k => k.Equals(PasswordVariable, StringComparison.OrdinalIgnoreCase)).ToList())
+            environment.Remove(name);
+        environment[PasswordVariable] = password;
     }
 }
 

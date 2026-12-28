@@ -7,9 +7,12 @@ namespace Tamp.SqlCmd;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The wrapper emits the legacy-style direct-flag CLI shape (<c>sqlcmd -S srv -d db -U u -P p -i file.sql -b</c>),
+/// The wrapper emits the legacy-style direct-flag CLI shape (<c>sqlcmd -S srv -d db -U u -i file.sql -b</c>),
 /// not the modern subcommand shape (<c>sqlcmd query "..."</c>). The legacy shape is what CI / deploy adopters
 /// reach for and matches the long-tail of sqlcmd documentation in the wild.
+/// </para>
+/// <para>
+/// The password goes to sqlcmd in the <c>SQLCMDPASSWORD</c> environment variable, never on the command line.
 /// </para>
 /// <para>
 /// Idempotency tracking (the <c>__Migrations</c> table pattern, ordering, dependency resolution) is
